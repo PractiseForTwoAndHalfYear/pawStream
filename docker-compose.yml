@@ -1,0 +1,26 @@
+version: "3.9"
+
+# PawStream — 阶段一：推流验证
+# 仅包含媒体服务器，后续阶段会追加信令服务器和 API
+
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: pawstream-media
+    restart: unless-stopped
+    network_mode: host          # host 模式简化端口映射，生产环境可改 bridge
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+    environment:
+      - MTX_LOGLEVEL=info
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9997/v3/paths/list"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+# 端口说明（host 模式下直接占用宿主机端口）：
+#   1935  — RTMP 推流（旧手机推流入口）
+#   8888  — HLS 播放（浏览器拉流）
+#   8889  — WebRTC 播放（低延迟）
+#   9997  — API（查询流状态）

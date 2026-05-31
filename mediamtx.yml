@@ -1,0 +1,48 @@
+# mediamtx.yml — PawStream 媒体服务器配置
+# 文档: https://github.com/bluenviron/mediamtx
+
+# 日志级别
+logLevel: info
+logDestinations: [stdout]
+
+# API（可用于查询流状态）
+api: yes
+apiAddress: :9997
+
+# 监听地址
+rtmpAddress: :1935
+hlsAddress: :8888
+webrtcAddress: :8889
+
+# HLS 配置
+hlsAlwaysRemux: yes
+hlsVariant: lowLatency   # 低延迟 HLS（LL-HLS），延迟降至 1-3 秒
+hlsSegmentCount: 3
+hlsSegmentDuration: 1s
+hlsPartDuration: 200ms
+
+# WebRTC 配置
+webrtcICEServers2:
+  # 公网部署时，若 NAT 穿透有问题，在此配置 STUN/TURN 服务器
+  # - url: stun:stun.l.google.com:19302
+  # - url: turn:your-turn-server:3478
+  #   username: user
+  #   password: pass
+
+# 流路径配置
+paths:
+  # 宠物摄像头专用推流路径
+  pawstream:
+    # 允许任意来源推流（生产环境应加 publishUser/publishPass）
+    # publishUser: admin
+    # publishPass: your_password_here
+
+    # 推流断开后保留 HLS 分片供播放
+    record: no
+
+    # 推流超时（手机息屏时自动重连）
+    readUser:
+    readPass:
+
+  # 通配，允许任意路径推流（测试方便）
+  all_others:

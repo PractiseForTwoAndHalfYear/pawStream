@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>PawStream — 实时监控</title>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #1a1d28;
+    --border: #2a2d3e;
+    --accent: #e8562a;
+    --green: #22c55e;
+    --text: #e2e4ef;
+    --muted: #6b7080;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Header */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--card);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  .logo {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #fff;
+  }
+  .logo span { color: var(--accent); }
+
+  .status-badge {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 5px 12px;
+  }
+  .dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex-shrink: 0;
+  }
+  .dot.live { background: var(--green); box-shadow: 0 0 0 2px rgba(34,197,94,0.25); animation: pulse 2s infinite; }
+  .dot.error { background: var(--accent); }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+  /* Main */
+  main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px;
+    gap: 20px;
+    max-width: 900px;
+    margin: 0 auto;
+    width: 100%;
+  }
+
+  /* Video container */
+  .video-wrap {
+    width: 100%;
+    background: #000;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    position: relative;
+    aspect-ratio: 16/9;
+  }
+
+  video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+    background: #000;
+  }
+
+  .video-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    background: rgba(0,0,0,0.7);
+  }
+  .video-overlay.hidden { display: none; }
+  .overlay-icon { font-size: 40px; }
+  .overlay-text { font-size: 14px; color: rgba(255,255,255,0.7); text-align: center; line-height: 1.5; }
+
+  .live-badge {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    background: #ef4444;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    padding: 3px 8px;
+    border-radius: 4px;
+    display: none;
+  }
+  .live-badge.show { display: block; }
+
+  .latency-badge {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    background: rgba(0,0,0,0.6);
+    color: rgba(255,255,255,0.7);
+    font-size: 11px;
+    font-family: monospace;
+    padding: 3px 8px;
+    border-radius: 4px;
+    display: none;
+  }
+  .latency-badge.show { display: block; }
+
+  /* Mode selector */
+  .mode-row {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+  }
+  .mode-btn {
+    flex: 1;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+    text-align: center;
+  }
+  .mode-btn:hover { border-color: var(--accent); color: var(--text); }
+  .mode-btn.active { border-color: var(--accent); background: rgba(232,86,42,0.1); color: var(--accent); }
+
+  /* Config panel */
+  .config-panel {
+    width: 100%;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .config-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 2px;
+  }
+  .input-row {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+  }
+  .input-wrap { flex: 1; }
+  label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 5px; letter-spacing: 0.04em; }
+  input[type="text"] {
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+    font-family: monospace;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  input[type="text"]:focus { border-color: var(--accent); }
+  input[type="text"]::placeholder { color: var(--muted); }
+
+  .btn-primary {
+    padding: 9px 20px;
+    border-radius: 6px;
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: opacity 0.15s;
+    align-self: flex-end;
+  }
+  .btn-primary:hover { opacity: 0.85; }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .btn-stop {
+    padding: 9px 20px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s;
+    align-self: flex-end;
+    display: none;
+  }
+  .btn-stop:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-stop.show { display: block; }
+
+  /* Info cards */
+  .info-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    width: 100%;
+  }
+  .info-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+  }
+  .info-label { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .info-value { font-size: 15px; font-weight: 600; color: var(--text); font-family: monospace; }
+
+  /* Log */
+  .log-panel {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .log-header {
+    padding: 10px 14px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .log-clear { cursor: pointer; color: var(--muted); font-size: 11px; background: none; border: none; color: inherit; }
+  .log-clear:hover { color: var(--text); }
+  .log-body {
+    padding: 12px 14px;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--muted);
+    max-height: 160px;
+    overflow-y: auto;
+  }
+  .log-line.ok { color: #4ade80; }
+  .log-line.err { color: #f87171; }
+  .log-line.info { color: #60a5fa; }
+
+  /* Guide */
+  .guide {
+    width: 100%;
+    background: rgba(26,110,245,0.08);
+    border: 1px solid rgba(26,110,245,0.25);
+    border-radius: 10px;
+    padding: 18px 20px;
+  }
+  .guide-title { font-size: 13px; font-weight: 600; color: #93b4f5; margin-bottom: 10px; }
+  .guide-step { font-size: 12.5px; color: rgba(147,180,245,0.8); line-height: 1.9; }
+  .guide-code {
+    display: inline-block;
+    background: rgba(0,0,0,0.35);
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-family: monospace;
+    font-size: 11.5px;
+    color: #c3e88d;
+  }
+
+  @media (max-width: 600px) {
+    .info-grid { grid-template-columns: repeat(2, 1fr); }
+    .mode-row { flex-direction: column; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Paw<span>Stream</span></div>
+  <div class="status-badge">
+    <div class="dot" id="status-dot"></div>
+    <span id="status-text">未连接</span>
+  </div>
+</header>
+
+<main>
+  <!-- 播放器 -->
+  <div class="video-wrap">
+    <video id="video" autoplay muted playsinline controls></video>
+    <div class="video-overlay" id="overlay">
+      <div class="overlay-icon">🐾</div>
+      <div class="overlay-text">配置服务器地址后<br>点击「开始播放」</div>
+    </div>
+    <div class="live-badge" id="live-badge">● LIVE</div>
+    <div class="latency-badge" id="latency-badge"></div>
+  </div>
+
+  <!-- 模式切换 -->
+  <div class="mode-row">
+    <button class="mode-btn active" id="btn-hls" onclick="switchMode('hls')">
+      📺 HLS 模式<br><small style="font-weight:400;font-size:11px;opacity:0.7">通用兼容，延迟 2–5 秒</small>
+    </button>
+    <button class="mode-btn" id="btn-webrtc" onclick="switchMode('webrtc')">
+      ⚡ WebRTC 模式<br><small style="font-weight:400;font-size:11px;opacity:0.7">超低延迟，&lt; 500ms</small>
+    </button>
+  </div>
+
+  <!-- 配置 -->
+  <div class="config-panel">
+    <div class="config-title">服务器配置</div>
+    <div class="input-row">
+      <div class="input-wrap">
+        <label>服务器 IP / 域名</label>
+        <input type="text" id="server-ip" placeholder="192.168.1.100 或 your-server.com" value="">
+      </div>
+      <div class="input-wrap" style="max-width:160px">
+        <label>推流路径</label>
+        <input type="text" id="stream-key" placeholder="pawstream" value="pawstream">
+      </div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn-primary" id="btn-play" onclick="startPlay()">开始播放</button>
+      <button class="btn-stop" id="btn-stop" onclick="stopPlay()">停止</button>
+    </div>
+  </div>
+
+  <!-- 统计信息 -->
+  <div class="info-grid">
+    <div class="info-card">
+      <div class="info-label">播放模式</div>
+      <div class="info-value" id="stat-mode">—</div>
+    </div>
+    <div class="info-card">
+      <div class="info-label">当前延迟</div>
+      <div class="info-value" id="stat-latency">—</div>
+    </div>
+    <div class="info-card">
+      <div class="info-label">播放时长</div>
+      <div class="info-value" id="stat-duration">—</div>
+    </div>
+  </div>
+
+  <!-- 日志 -->
+  <div class="log-panel">
+    <div class="log-header">
+      <span>运行日志</span>
+      <button class="log-clear" onclick="clearLog()">清空</button>
+    </div>
+    <div class="log-body" id="log-body"></div>
+  </div>
+
+  <!-- 使用指引 -->
+  <div class="guide">
+    <div class="guide-title">📱 旧手机推流步骤（Termux）</div>
+    <div class="guide-step">
+      1. 安装 Termux → 运行 <span class="guide-code">pkg install ffmpeg</span><br>
+      2. 执行 <span class="guide-code">bash push_stream.sh</span>（修改脚本中的服务器 IP）<br>
+      3. 看到 <span class="guide-code">frame= fps=</span> 字样说明推流成功<br>
+      4. 在此页面填入服务器 IP，点击开始播放即可查看
+    </div>
+  </div>
+
+</main>
+
+<script>
+let hlsInstance = null;
+let currentMode = 'hls';
+let playTimer = null;
+let startTime = null;
+let durationTimer = null;
+
+function log(msg, type = 'info') {
+  const body = document.getElementById('log-body');
+  const time = new Date().toTimeString().slice(0,8);
+  const line = document.createElement('div');
+  line.className = 'log-line ' + type;
+  line.textContent = `[${time}] ${msg}`;
+  body.appendChild(line);
+  body.scrollTop = body.scrollHeight;
+}
+
+function clearLog() {
+  document.getElementById('log-body').innerHTML = '';
+}
+
+function setStatus(state, text) {
+  const dot = document.getElementById('status-dot');
+  const statusText = document.getElementById('status-text');
+  dot.className = 'dot ' + (state === 'live' ? 'live' : state === 'error' ? 'error' : '');
+  statusText.textContent = text;
+}
+
+function switchMode(mode) {
+  currentMode = mode;
+  document.getElementById('btn-hls').classList.toggle('active', mode === 'hls');
+  document.getElementById('btn-webrtc').classList.toggle('active', mode === 'webrtc');
+  if (hlsInstance) { stopPlay(); }
+  log(`切换到 ${mode === 'hls' ? 'HLS' : 'WebRTC'} 模式`, 'info');
+}
+
+function startPlay() {
+  const ip = document.getElementById('server-ip').value.trim();
+  const key = document.getElementById('stream-key').value.trim() || 'pawstream';
+  if (!ip) { log('请填写服务器 IP 地址', 'err'); return; }
+
+  stopPlay();
+  document.getElementById('overlay').classList.add('hidden');
+  document.getElementById('btn-play').disabled = true;
+  document.getElementById('btn-stop').classList.add('show');
+  setStatus('', '连接中…');
+  log(`正在连接服务器 ${ip}，路径 /${key}`, 'info');
+
+  if (currentMode === 'hls') {
+    startHLS(ip, key);
+  } else {
+    startWebRTC(ip, key);
+  }
+}
+
+function startHLS(ip, key) {
+  const url = `http://${ip}:8888/${key}/index.m3u8`;
+  const video = document.getElementById('video');
+  log(`HLS 地址: ${url}`, 'info');
+  document.getElementById('stat-mode').textContent = 'HLS';
+
+  if (Hls.isSupported()) {
+    hlsInstance = new Hls({
+      lowLatencyMode: true,
+      backBufferLength: 5,
+      liveSyncDurationCount: 2,
+      liveMaxLatencyDurationCount: 5,
+    });
+    hlsInstance.loadSource(url);
+    hlsInstance.attachMedia(video);
+    hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+      log('HLS 流加载成功，开始播放', 'ok');
+      video.play().catch(e => log('自动播放被阻止，请手动点击播放器', 'err'));
+      setStatus('live', '直播中');
+      document.getElementById('live-badge').classList.add('show');
+      document.getElementById('btn-play').disabled = false;
+      startDurationCounter();
+    });
+    hlsInstance.on(Hls.Events.ERROR, (_, data) => {
+      if (data.fatal) {
+        log(`HLS 错误: ${data.type} — ${data.details}`, 'err');
+        setStatus('error', '连接失败');
+        document.getElementById('btn-play').disabled = false;
+        if (data.details === 'manifestLoadError') {
+          log('提示：检查服务器是否启动，旧手机是否正在推流', 'err');
+        }
+      }
+    });
+    // 延迟监测
+    hlsInstance.on(Hls.Events.FRAG_CHANGED, () => {
+      if (hlsInstance.latency !== undefined) {
+        const lat = hlsInstance.latency.toFixed(1);
+        document.getElementById('stat-latency').textContent = lat + ' 秒';
+        document.getElementById('latency-badge').textContent = lat + 's 延迟';
+        document.getElementById('latency-badge').classList.add('show');
+      }
+    });
+  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    // Safari 原生 HLS
+    video.src = url;
+    video.play().catch(() => {});
+    log('使用 Safari 原生 HLS 播放', 'info');
+    setStatus('live', '直播中');
+    document.getElementById('live-badge').classList.add('show');
+    startDurationCounter();
+    document.getElementById('btn-play').disabled = false;
+  } else {
+    log('当前浏览器不支持 HLS 播放，请尝试 WebRTC 模式', 'err');
+    document.getElementById('btn-play').disabled = false;
+  }
+}
+
+function startWebRTC(ip, key) {
+  // mediamtx 内置的 WebRTC 播放页（直接嵌入 iframe）
+  const url = `http://${ip}:8889/${key}`;
+  log(`WebRTC 地址: ${url}`, 'info');
+  log('WebRTC 模式通过 iframe 加载 mediamtx 内置播放器', 'info');
+  document.getElementById('stat-mode').textContent = 'WebRTC';
+  document.getElementById('stat-latency').textContent = '< 500ms';
+
+  // 替换 video 元素为 iframe
+  const wrap = document.querySelector('.video-wrap');
+  const existing = wrap.querySelector('iframe');
+  if (existing) existing.remove();
+
+  const iframe = document.createElement('iframe');
+  iframe.src = url;
+  iframe.style.cssText = 'width:100%;height:100%;border:none;position:absolute;inset:0;background:#000;';
+  iframe.allow = 'autoplay';
+  wrap.appendChild(iframe);
+
+  iframe.onload = () => {
+    setStatus('live', '直播中');
+    document.getElementById('live-badge').classList.add('show');
+    document.getElementById('btn-play').disabled = false;
+    log('WebRTC 连接已建立', 'ok');
+    startDurationCounter();
+  };
+  iframe.onerror = () => {
+    log('WebRTC 连接失败，请检查服务器和端口 8889', 'err');
+    setStatus('error', '连接失败');
+    document.getElementById('btn-play').disabled = false;
+  };
+
+  document.getElementById('overlay').classList.add('hidden');
+}
+
+function stopPlay() {
+  if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
+  const video = document.getElementById('video');
+  video.pause(); video.src = '';
+  const iframe = document.querySelector('.video-wrap iframe');
+  if (iframe) iframe.remove();
+  document.getElementById('overlay').classList.remove('hidden');
+  document.getElementById('live-badge').classList.remove('show');
+  document.getElementById('latency-badge').classList.remove('show');
+  document.getElementById('btn-stop').classList.remove('show');
+  document.getElementById('btn-play').disabled = false;
+  document.getElementById('stat-mode').textContent = '—';
+  document.getElementById('stat-latency').textContent = '—';
+  document.getElementById('stat-duration').textContent = '—';
+  setStatus('', '未连接');
+  if (durationTimer) { clearInterval(durationTimer); durationTimer = null; }
+  log('已停止播放', 'info');
+}
+
+function startDurationCounter() {
+  startTime = Date.now();
+  if (durationTimer) clearInterval(durationTimer);
+  durationTimer = setInterval(() => {
+    const sec = Math.floor((Date.now() - startTime) / 1000);
+    const h = Math.floor(sec / 3600).toString().padStart(2,'0');
+    const m = Math.floor((sec % 3600) / 60).toString().padStart(2,'0');
+    const s = (sec % 60).toString().padStart(2,'0');
+    document.getElementById('stat-duration').textContent = `${h}:${m}:${s}`;
+  }, 1000);
+}
+
+// 初始化日志
+log('PawStream 播放器已就绪', 'ok');
+log('请填写服务器 IP 并选择播放模式', 'info');
+</script>
+</body>
+</html>
